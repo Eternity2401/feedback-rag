@@ -13,7 +13,7 @@ A support team can search Amazon food reviews, inspect the sources behind an ans
 
 ### Search without an API key
 
-Select **Keyword search only** for BM25 ranking over the bundled review texts. Try **packaging**, **coffee** or **chips**. The app shows verbatim excerpts and linked source numbers. The triage tab also has an interactive routing preview.
+Select **Keyword search only** for BM25 ranking over the bundled review texts. Try **packaging**, **coffee** or **chips**. The app shows review excerpts with ratings and source numbers. Complaint queries use the topic words for matching, prefer low ratings and exclude the phrase “no complaints”. This heuristic can miss more nuanced opinions. The triage tab also has an interactive routing preview.
 
 If the provider fails, the app and MCP Q&A tool switch to labelled excerpts. If vector retrieval succeeded they use those sources, otherwise they use keyword search. The evaluation runner keeps fallback disabled so excerpts cannot inflate model scores. Keyword search reads the bundled Chroma SQLite metadata schema directly. Retest that adapter after any index migration.
 

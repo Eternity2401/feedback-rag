@@ -47,7 +47,7 @@ async def healthz(request) -> JSONResponse:
     return JSONResponse(
         {
             "status": "ok",
-            "version": "1.1.1",
+            "version": "1.1.2",
             "service": "feedback-rag-mcp",
             "protocol": "Model Context Protocol",
             "transport": "Streamable HTTP (/mcp)",

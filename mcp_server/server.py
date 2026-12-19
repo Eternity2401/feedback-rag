@@ -30,7 +30,7 @@ logger = logging.getLogger("mcp_server.server")
 # Initialize MCP Server instance
 mcp_server = MCPServer(
     name="feedback-rag",
-    version="1.1.1",
+    version="1.1.2",
     instructions="Standardized Model Context Protocol server exposing Amazon Reviews RAG and autonomous feedback triage capabilities.",
 )
 

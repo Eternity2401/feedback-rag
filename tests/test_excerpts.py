@@ -36,7 +36,7 @@ class ExcerptTests(unittest.TestCase):
             "src.excerpts.search", side_effect=lambda q, k: search(q, k, self.db)
         ):
             result = ask("packaging", allow_fallback=True)
-            self.assertEqual(result["answer"], "[1] Packaging was sturdy.")
+            self.assertEqual(result["answer"], "[1] (5/5) Packaging was sturdy.")
             self.assertNotIn("private-value", str(result))
             self.assertEqual(result["mode"], "keyword")
             with self.assertRaises(RuntimeError):
@@ -48,10 +48,26 @@ class ExcerptTests(unittest.TestCase):
             result = ask("coffee", allow_fallback=True)
             self.assertEqual(result["mode"], "vector_excerpts")
             self.assertEqual(result["sources"], docs)
-            self.assertEqual(result["answer"], "[1] Perfect coffee.")
+            self.assertEqual(result["answer"], "[1] (4/5) Perfect coffee.")
 
     @unittest.skipUnless(Path("chroma_db/chroma.sqlite3").is_file(), "requires bundled index")
     def test_packaging_search_on_bundled_snapshot(self):
         hits = search("What are common complaints about packaging?", 3)
-        self.assertEqual(len(hits), 3)
-        self.assertTrue(any("packaging" in hit["document"].lower() for hit in hits))
+        self.assertGreater(len(hits), 0)
+        self.assertLessEqual(len(hits), 3)
+        self.assertTrue(all("packaging" in hit["document"].lower() for hit in hits))
+
+    def test_complaint_query_keeps_the_topic(self):
+        samples = [
+            ("No complaints about the packaging.", 5),
+            ("Easy packaging.", 5),
+            ("My complaints are about slow service.", 1),
+            ("Quick delivery.<br />Packaging ripped open.", 2),
+        ]
+        rows = [{"document": text, "metadata": {"Score": rating}} for text, rating in samples]
+        with patch("src.excerpts.read_reviews", return_value=rows):
+            hits = search("What are common complaints about packaging?", 5)
+            self.assertEqual(hits, [rows[-1]])
+            from src.excerpts import excerpts
+            self.assertEqual(excerpts("packaging complaints", hits, "keyword")["answer"],
+                             "[1] (2/5) Packaging ripped open.")
