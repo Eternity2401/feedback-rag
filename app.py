@@ -1,5 +1,6 @@
 import streamlit as st
 from src.rag import ask
+from src.excerpts import excerpts, search
 import os
 import json
 import time
@@ -98,12 +99,13 @@ with tab1:
     # Input area
     query = st.text_input(
         "Enter your question:", 
-        value=st.session_state.user_query,
+        value=st.session_state.user_query, max_chars=4000,
         placeholder="e.g., Are the chips usually crushed upon arrival?"
     )
 
     top_k = st.slider("Reviews to retrieve", 1, 10, 5)
-    ask_button = st.button("Ask AI", key="tab1_ask_btn")
+    offline = st.checkbox("Keyword search only (no API call)")
+    ask_button = st.button("Search reviews", key="tab1_ask_btn")
 
     if ask_button:
         if not query.strip():
@@ -112,14 +114,23 @@ with tab1:
             # Update session state
             st.session_state.user_query = query
             
-            with st.spinner("Analyzing reviews and generating answer..."):
+            with st.spinner("Searching reviews..."):
                 try:
-                    result = ask(query, top_k=top_k)
-                    
-                    # Display Answer
-                    st.subheader("Answer")
-                    st.success(result['answer'])
-                    
+                    if offline:
+                        result = excerpts(query, search(query, top_k), "keyword")
+                    else:
+                        result = ask(query, top_k=top_k, allow_fallback=True)
+                    if "notice" in result:
+                        st.info(result["notice"])
+                    if result.get("mode") in ("keyword", "vector_excerpts"):
+                        st.subheader("Review excerpts")
+                        source_type = "BM25 keyword search" if result["mode"] == "keyword" else "Vector search"
+                        st.caption(f"{source_type} · Direct quotes from indexed reviews · No generated summary")
+                        st.text(result["answer"])
+                    else:
+                        st.subheader("Answer")
+                        st.success(result["answer"])
+
                     st.divider()
                     
                     # Display Sources
@@ -143,6 +154,12 @@ with tab2:
     st.header("🤖 Customer Feedback Triage Agent")
     
     # 1. SECTION: Triage New Feedback
+    with st.expander("Preview routing rules without a model call"):
+        category = st.selectbox("Ticket category", ["bug", "billing", "complaint", "praise", "feature_request", "spam"])
+        urgency = st.selectbox("Ticket urgency", ["critical", "high", "medium", "low"])
+        preview = agent_route.route({"category": category, "urgency": urgency})
+        st.write(f"Team: {preview['destination']} · Queue: {preview['queue']} · Priority: {preview['priority_score']}/10")
+
     st.subheader("Triage New Feedback")
     st.markdown("Paste a customer feedback below. The agent will retrieve similar past entries, classify it, and route it to the right team.")
     
