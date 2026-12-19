@@ -11,6 +11,12 @@ A support team can search Amazon food reviews, inspect the sources behind an ans
 3. Open **Triage Agent** to filter 30 saved examples by urgency and team. For a live classification, try “Checkout crashes after I enter my address.” Use synthetic text only. Live inputs go to Google.
 4. In the MCP tab, run `get_triage_batch_metrics` for a local tool result without a model call. To test the remote transport, use the CLI below. A sleeping demo can take time to start.
 
+### Search without an API key
+
+Select **Keyword search only** for BM25 ranking over the bundled review texts. Try **packaging**, **coffee** or **chips**. The app shows verbatim excerpts and linked source numbers. The triage tab also has an interactive routing preview.
+
+If the provider fails, the app and MCP Q&A tool switch to labelled excerpts. If vector retrieval succeeded they use those sources, otherwise they use keyword search. The evaluation runner keeps fallback disabled so excerpts cannot inflate model scores. Keyword search reads the bundled Chroma SQLite metadata schema directly. Retest that adapter after any index migration.
+
 ## How it works
 
 | Stage | Implementation | Behavior |

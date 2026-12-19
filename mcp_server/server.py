@@ -30,7 +30,7 @@ logger = logging.getLogger("mcp_server.server")
 # Initialize MCP Server instance
 mcp_server = MCPServer(
     name="feedback-rag",
-    version="1.1.0",
+    version="1.1.1",
     instructions="Standardized Model Context Protocol server exposing Amazon Reviews RAG and autonomous feedback triage capabilities.",
 )
 
@@ -70,7 +70,7 @@ def query_reviews_rag(question: str, top_k: int = 5) -> Dict[str, Any]:
         # Import existing RAG pipeline without modification
         from src.rag import ask
 
-        result = ask(question, top_k=k_clean)
+        result = ask(question, top_k=k_clean, allow_fallback=True)
         sources_clean = []
         for s in result.get("sources", []):
             meta = s.get("metadata", {})
@@ -78,7 +78,7 @@ def query_reviews_rag(question: str, top_k: int = 5) -> Dict[str, Any]:
                 "summary": meta.get("Summary", ""),
                 "score": meta.get("Score", 0),
                 "text": meta.get("Text", s.get("document", "")),
-                "distance": float(s.get("distance", 0.0)) if s.get("distance") is not None else 0.0,
+                "distance": float(s.get("distance", 0.0)) if s.get("distance") is not None else None,
             })
 
         response = {
@@ -86,9 +86,12 @@ def query_reviews_rag(question: str, top_k: int = 5) -> Dict[str, Any]:
             "question": question,
             "answer": result.get("answer", ""),
             "sources": sources_clean[:k_clean],
+            "mode": result.get("mode", "generated" if sources_clean else "no_match"),
+            "notice": result.get("notice"),
             "error": None,
         }
-        response_cache.set(cache_key, response)
+        if not result.get("notice"):
+            response_cache.set(cache_key, response)
         return response
 
     except Exception as e:

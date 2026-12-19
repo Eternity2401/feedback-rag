@@ -6,7 +6,23 @@ import argparse
 from src.retrieve import retrieve
 from src.generate import generate_answer
 
-def ask(question: str, top_k: int = 5) -> dict:
+def failure_notice(stage, exc):
+    """Expose only a coarse error category, never API error bodies or credentials."""
+    message = str(exc).lower()
+    if "google_api_key" in message or "api key" in message or "api_key" in message:
+        reason = "check API credentials"
+    elif "429" in message or "quota" in message:
+        reason = "provider quota"
+    elif "404" in message:
+        reason = "model or resource unavailable"
+    elif "400" in message:
+        reason = "provider rejected request"
+    else:
+        reason = "service unavailable"
+    return f"{stage} unavailable ({reason})."
+
+
+def ask(question: str, top_k: int = 5, *, allow_fallback: bool = False) -> dict:
     """
     Accepts a user question, retrieves relevant documents, 
     and generates an answer. Returns a dict with question, answer, and sources.
@@ -16,7 +32,15 @@ def ask(question: str, top_k: int = 5) -> dict:
         raise ValueError("Enter a question between 1 and 4000 characters.")
     if not 1 <= top_k <= 10:
         raise ValueError("top_k must be between 1 and 10")
-    retrieved_docs = retrieve(question, top_k=top_k)
+    from src.excerpts import excerpts, search
+    try:
+        retrieved_docs = retrieve(question, top_k=top_k)
+    except Exception as exc:
+        if not allow_fallback:
+            raise
+        result = excerpts(question, search(question, top_k), "keyword")
+        result["notice"] = failure_notice("Retrieval", exc)
+        return result
     
     if not retrieved_docs:
         return {
@@ -25,9 +49,16 @@ def ask(question: str, top_k: int = 5) -> dict:
             "sources": []
         }
         
-    answer = generate_answer(question, retrieved_docs)
-    if not answer or not answer.strip():
-        raise ValueError("The model returned an empty answer.")
+    try:
+        answer = generate_answer(question, retrieved_docs)
+        if not answer or not answer.strip():
+            raise ValueError("The model returned an empty answer.")
+    except Exception as exc:
+        if not allow_fallback:
+            raise
+        result = excerpts(question, retrieved_docs, "vector_excerpts")
+        result["notice"] = failure_notice("Generation", exc)
+        return result
     
     return {
         "question": question,
