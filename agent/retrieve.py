@@ -2,9 +2,8 @@ import os
 import time
 import chromadb
 from google import genai
-from google.genai import types
 from dotenv import load_dotenv
-from src.retrieve import EMBED_MODEL, CHROMA_DIR, COLLECTION
+from src.retrieve import embed_query, CHROMA_DIR, COLLECTION
 
 def retrieve_similar(feedback_text: str, k: int = 3) -> list[dict]:
     """
@@ -22,15 +21,8 @@ def retrieve_similar(feedback_text: str, k: int = 3) -> list[dict]:
     client = genai.Client(api_key=api_key)
     
     # Embed the feedback text
-    result = client.models.embed_content(
-        model=EMBED_MODEL,
-        contents=[feedback_text],
-        config=types.EmbedContentConfig(
-            task_type="RETRIEVAL_QUERY",
-        )
-    )
-    query_embedding = result.embeddings[0].values
-    
+    query_embedding = embed_query(client, feedback_text, "search result")
+
     # Connect to persistent ChromaDB collection
     chroma_client = chromadb.PersistentClient(path=str(CHROMA_DIR))
     collection = chroma_client.get_collection(name=COLLECTION)
