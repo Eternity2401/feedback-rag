@@ -5,6 +5,7 @@ Supports dual-mode verification:
 2. Remote Streamable HTTP (Render) transport test
 """
 
+import json
 import sys
 import asyncio
 import logging
@@ -18,6 +19,14 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 logger = logging.getLogger("mcp_client_test")
 
 REMOTE_MCP_URL = "https://feedback-rag-mcp.onrender.com/mcp"
+
+
+def check_metrics(result):
+    if result.is_error:
+        raise RuntimeError("Batch metrics call failed")
+    payload = json.loads(result.content[0].text)
+    if not payload.get("success") or "total_feedback" not in payload:
+        raise RuntimeError("No batch metrics available")
 
 
 async def run_stdio_tests():
@@ -58,6 +67,7 @@ async def run_stdio_tests():
 
             print("\n[6/6] Executing MCP Tool Call (get_triage_batch_metrics)...")
             tool_call_result = await session.call_tool("get_triage_batch_metrics", arguments={})
+            check_metrics(tool_call_result)
             print("  [OK] Tool execution result received:")
             for content_item in tool_call_result.content:
                 if hasattr(content_item, "text"):
@@ -98,6 +108,7 @@ async def run_remote_tests(url: str = REMOTE_MCP_URL):
 
                 print("\n[5/5] Executing Remote Tool Call (get_triage_batch_metrics)...")
                 tool_call_result = await session.call_tool("get_triage_batch_metrics", arguments={})
+                check_metrics(tool_call_result)
                 print("  [OK] Remote tool execution payload received:")
                 for content_item in tool_call_result.content:
                     if hasattr(content_item, "text"):
@@ -109,7 +120,7 @@ async def run_remote_tests(url: str = REMOTE_MCP_URL):
 
     except Exception as e:
         print(f"\n[ERROR] Remote MCP test failed: {e}")
-        print("Note: If Render service is sleeping (cold start), wait 30 seconds and retry.")
+        raise
 
 
 def main():

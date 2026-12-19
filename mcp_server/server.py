@@ -1,6 +1,6 @@
 """
 server.py - Core Model Context Protocol (MCP) Server for feedback-rag.
-Exposes tools, resources, and prompts over standard MCP v2 protocol.
+Exposes tools, resources, and prompts over standard MCP.
 """
 
 import os
@@ -30,7 +30,7 @@ logger = logging.getLogger("mcp_server.server")
 # Initialize MCP Server instance
 mcp_server = MCPServer(
     name="feedback-rag",
-    version="1.0.0",
+    version="1.1.0",
     instructions="Standardized Model Context Protocol server exposing Amazon Reviews RAG and autonomous feedback triage capabilities.",
 )
 
@@ -59,7 +59,7 @@ def query_reviews_rag(question: str, top_k: int = 5) -> Dict[str, Any]:
         return {"success": False, "question": question, "answer": "", "sources": [], "error": limit_msg}
 
     k_clean = sanitize_k(top_k, default=5, max_k=10)
-    cache_key = f"rag:{question.strip().lower()}:{k_clean}"
+    cache_key = f"rag:{question.strip()}:{k_clean}"
 
     cached = response_cache.get(cache_key)
     if cached:
@@ -70,7 +70,7 @@ def query_reviews_rag(question: str, top_k: int = 5) -> Dict[str, Any]:
         # Import existing RAG pipeline without modification
         from src.rag import ask
 
-        result = ask(question)
+        result = ask(question, top_k=k_clean)
         sources_clean = []
         for s in result.get("sources", []):
             meta = s.get("metadata", {})
@@ -120,7 +120,7 @@ def semantic_search_reviews(query: str, k: int = 3) -> Dict[str, Any]:
         return {"success": False, "query": query, "results": [], "error": limit_msg}
 
     k_clean = sanitize_k(k, default=3, max_k=10)
-    cache_key = f"search:{query.strip().lower()}:{k_clean}"
+    cache_key = f"search:{query.strip()}:{k_clean}"
 
     cached = response_cache.get(cache_key)
     if cached:
@@ -163,11 +163,7 @@ def triage_customer_feedback(feedback_text: str) -> Dict[str, Any]:
     if not allowed:
         return {"success": False, "feedback_text": feedback_text, "error": limit_msg}
 
-    cache_key = f"triage:{feedback_text.strip().lower()}"
-    cached = response_cache.get(cache_key)
-    if cached:
-        return cached
-
+    # Feedback can contain sensitive details. Do not share ticket results across sessions.
     try:
         from agent.retrieve import retrieve_similar
         from agent.classify import classify
@@ -195,15 +191,14 @@ def triage_customer_feedback(feedback_text: str) -> Dict[str, Any]:
             "similar_reviews": similar_examples,
             "error": None,
         }
-        response_cache.set(cache_key, response)
         return response
 
-    except Exception as e:
-        logger.error(f"Error in triage_customer_feedback: {e}", exc_info=True)
+    except Exception:
+        logger.warning("Triage unavailable or classification invalid")
         return {
             "success": False,
             "feedback_text": feedback_text,
-            "error": "Triage failed due to API rate limit or service unavailability.",
+            "error": "Triage unavailable. Review manually before assigning a queue.",
         }
 
 
@@ -255,7 +250,7 @@ def get_dataset_summary() -> str:
         "dataset_name": "Amazon Fine Food Reviews (Sampled)",
         "total_documents_ingested": 850,
         "chroma_collection": "reviews",
-        "embedding_model": "gemini-embedding-001 / gemini-embedding-2",
+        "embedding_model": "gemini-embedding-2",
         "embedding_dimensions": 3072,
         "distance_metric": "cosine",
         "metadata_fields": ["Score", "Summary", "Text", "source"],

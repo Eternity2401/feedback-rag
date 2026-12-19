@@ -47,8 +47,9 @@ async def healthz(request) -> JSONResponse:
     return JSONResponse(
         {
             "status": "ok",
+            "version": "1.1.0",
             "service": "feedback-rag-mcp",
-            "protocol": "Model Context Protocol (v2)",
+            "protocol": "Model Context Protocol",
             "transport": "Streamable HTTP (/mcp)",
             "tools_count": 4,
             "resources_count": 2,
@@ -64,7 +65,7 @@ async def root(request) -> JSONResponse:
         {
             "status": "online",
             "service": "feedback-rag-mcp",
-            "protocol": "Model Context Protocol (v2)",
+            "protocol": "Model Context Protocol",
             "mcp_endpoint": f"{host_url}/mcp",
             "health_check": f"{host_url}/healthz",
             "streamlit_ui": "https://eternity-feedback.streamlit.app",

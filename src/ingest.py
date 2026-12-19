@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 CSV_PATH      = Path("data/reviews.csv")
 CHROMA_DIR    = Path("chroma_db")
 COLLECTION    = "reviews"
-EMBED_MODEL   = "gemini-embedding-2" # Using sequential processing to avoid aggregation
+EMBED_MODEL   = "gemini-embedding-2" # Keep in sync with src.retrieve
 MAX_ROWS      = 2000
 BATCH_SIZE    = 50      
 BATCH_DELAY   = 30.0    # 30s delay between batches (very safe for free tier)
@@ -36,17 +36,19 @@ BACKOFF_CAP   = 180.0
 
 def embed_batch_with_backoff(client: genai.Client, texts: list[str]) -> list[list[float]]:
     """
-    Embeds a list of texts using Gemini gemini-embedding-001.
+    Keep each review in a separate Content for Gemini Embedding 2.
     """
     for attempt in range(MAX_RETRIES):
         try:
             result = client.models.embed_content(
                 model=EMBED_MODEL,
-                contents=texts,
-                config=types.EmbedContentConfig(
-                    task_type="RETRIEVAL_DOCUMENT",
-                ),
+                contents=[
+                    types.Content(parts=[types.Part.from_text(text=f"title: none | text: {text}")])
+                    for text in texts
+                ],
             )
+            if len(result.embeddings) != len(texts):
+                raise ValueError("Expected one embedding per review")
             return [emb.values for emb in result.embeddings]
         except Exception as e:
             err_str = str(e).lower()
@@ -208,10 +210,7 @@ def ingest_synthetic_feedbacks(csv_path: str = "data/triage_feedbacks.csv") -> N
         try:
             result = client.models.embed_content(
                 model=EMBED_MODEL,
-                contents=[text],
-                config=types.EmbedContentConfig(
-                    task_type="RETRIEVAL_DOCUMENT",
-                ),
+                contents=f"title: none | text: {text}",
             )
             embedding = result.embeddings[0].values
             

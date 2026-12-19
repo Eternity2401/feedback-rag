@@ -6,12 +6,17 @@ import argparse
 from src.retrieve import retrieve
 from src.generate import generate_answer
 
-def ask(question: str) -> dict:
+def ask(question: str, top_k: int = 5) -> dict:
     """
     Accepts a user question, retrieves relevant documents, 
     and generates an answer. Returns a dict with question, answer, and sources.
     """
-    retrieved_docs = retrieve(question, top_k=5)
+    question = question.strip()
+    if not question or len(question) > 4000:
+        raise ValueError("Enter a question between 1 and 4000 characters.")
+    if not 1 <= top_k <= 10:
+        raise ValueError("top_k must be between 1 and 10")
+    retrieved_docs = retrieve(question, top_k=top_k)
     
     if not retrieved_docs:
         return {
@@ -21,6 +26,8 @@ def ask(question: str) -> dict:
         }
         
     answer = generate_answer(question, retrieved_docs)
+    if not answer or not answer.strip():
+        raise ValueError("The model returned an empty answer.")
     
     return {
         "question": question,

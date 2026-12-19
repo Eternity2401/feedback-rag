@@ -6,7 +6,8 @@ import os
 import sys
 import time
 import logging
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
+from threading import Lock
 from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger("mcp_server.rate_limiter")
@@ -21,15 +22,20 @@ CACHE_MAX_ENTRIES = 256
 
 
 class InMemoryRateLimiter:
-    """Sliding-window in-memory rate limiter per IP address."""
+    """Sliding window keyed by caller-supplied bucket. Tools share a global bucket."""
 
     def __init__(self, limit: int = PER_IP_RATE_LIMIT, window_seconds: float = RATE_LIMIT_WINDOW):
         self.limit = limit
         self.window = window_seconds
+        self.lock = Lock()
         self.requests: Dict[str, deque] = defaultdict(deque)
 
     def is_allowed(self, client_ip: str = "default") -> Tuple[bool, Optional[str]]:
-        now = time.time()
+        with self.lock:
+            return self._admit(client_ip)
+
+    def _admit(self, client_ip):
+        now = time.monotonic()
         client_history = self.requests[client_ip]
 
         # Purge timestamps older than sliding window
@@ -49,29 +55,29 @@ class SimpleLRUCache:
     def __init__(self, max_entries: int = CACHE_MAX_ENTRIES, ttl_seconds: float = CACHE_TTL):
         self.max_entries = max_entries
         self.ttl = ttl_seconds
-        self.cache: Dict[str, Tuple[float, Any]] = {}
-        self.order: deque = deque()
+        if max_entries < 1:
+            raise ValueError("max_entries must be positive")
+        self.cache = OrderedDict()
+        self.lock = Lock()
 
     def get(self, key: str) -> Optional[Any]:
-        if key in self.cache:
-            timestamp, value = self.cache[key]
-            if time.time() - timestamp <= self.ttl:
-                return value
-            # Expired entry
-            del self.cache[key]
-        return None
+        with self.lock:
+            entry = self.cache.get(key)
+            if entry is None:
+                return None
+            timestamp, value = entry
+            if time.monotonic() - timestamp >= self.ttl:
+                del self.cache[key]
+                return None
+            self.cache.move_to_end(key)
+            return value
 
     def set(self, key: str, value: Any) -> None:
-        now = time.time()
-        if key not in self.cache and len(self.cache) >= self.max_entries:
-            # Evict oldest
-            while self.order:
-                old_key = self.order.popleft()
-                if old_key in self.cache:
-                    del self.cache[old_key]
-                    break
-        self.cache[key] = (now, value)
-        self.order.append(key)
+        with self.lock:
+            self.cache[key] = (time.monotonic(), value)
+            self.cache.move_to_end(key)
+            if len(self.cache) > self.max_entries:
+                self.cache.popitem(last=False)
 
 
 # Global instances for server lifecycle

@@ -3,6 +3,7 @@ chromadb
 pandas
 python-dotenv
 tqdm
-streamlit>=1.30.0
-mcp>=2.0.0
+streamlit>=1.50.0
+mcp>=2.0.0,<3
+pydantic>=2,<3
 tabulate

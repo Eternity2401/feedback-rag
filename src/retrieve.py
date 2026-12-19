@@ -5,12 +5,20 @@ import os
 from pathlib import Path
 import chromadb
 from google import genai
-from google.genai import types
 from dotenv import load_dotenv
 
 CHROMA_DIR = Path("chroma_db")
 COLLECTION = "reviews"
 EMBED_MODEL = "gemini-embedding-2"
+
+def embed_query(client, question: str, task: str = "question answering"):
+    # Embedding 2 uses a task prefix in the text instead of a task_type field.
+    result = client.models.embed_content(
+        model=EMBED_MODEL,
+        contents=f"task: {task} | query: {question.strip()}",
+    )
+    return result.embeddings[0].values
+
 
 def retrieve(query: str, top_k: int = 5) -> list:
     """
@@ -25,15 +33,8 @@ def retrieve(query: str, top_k: int = 5) -> list:
     client = genai.Client(api_key=api_key)
     
     # Embed the query
-    result = client.models.embed_content(
-        model=EMBED_MODEL,
-        contents=[query],
-        config=types.EmbedContentConfig(
-            task_type="RETRIEVAL_QUERY",
-        )
-    )
-    query_embedding = result.embeddings[0].values
-    
+    query_embedding = embed_query(client, query)
+
     # Connect to ChromaDB
     chroma_client = chromadb.PersistentClient(path=str(CHROMA_DIR))
     collection = chroma_client.get_collection(name=COLLECTION)
@@ -41,7 +42,8 @@ def retrieve(query: str, top_k: int = 5) -> list:
     # Query ChromaDB
     results = collection.query(
         query_embeddings=[query_embedding],
-        n_results=top_k
+        n_results=top_k,
+        where={"Score": {"$gte": 1}},  # exclude synthetic tickets from product evidence
     )
     
     # Format the results

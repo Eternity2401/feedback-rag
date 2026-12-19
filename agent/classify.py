@@ -1,11 +1,22 @@
 import os
-import json
 import time
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field
 from google import genai
 from google.genai import types
 from dotenv import load_dotenv
 from src.generate import LLM_MODEL
 from agent.prompts import CLASSIFICATION_PROMPT
+
+
+class Classification(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    sentiment: Literal["positive", "negative", "neutral", "mixed"]
+    category: Literal["bug", "feature_request", "praise", "complaint", "billing", "spam", "other"]
+    urgency: Literal["critical", "high", "medium", "low"]
+    recommended_team: Literal["engineering", "product", "support", "billing", "marketing", "trash"]
+    reasoning: str = Field(min_length=1, max_length=2000)
+
 
 def extract_json(text: str) -> dict:
     """
@@ -38,7 +49,7 @@ def extract_json(text: str) -> dict:
     if first_brace != -1 and last_brace != -1:
         text = text[first_brace:last_brace + 1]
         
-    return json.loads(text)
+    return Classification.model_validate_json(text).model_dump()
 
 def classify(feedback_text: str, similar_examples: list[dict]) -> dict:
     """
@@ -63,15 +74,6 @@ def classify(feedback_text: str, similar_examples: list[dict]) -> dict:
         feedback_text=feedback_text
     )
     
-    # Standard fallback dict
-    fallback = {
-        "sentiment": "neutral",
-        "category": "other",
-        "urgency": "low",
-        "recommended_team": "support",
-        "reasoning": "Classification failed, defaulting"
-    }
-    
     # Sleep 4 seconds BEFORE the Gemma call to respect the 15 RPM rate limit
     time.sleep(4)
     
@@ -84,9 +86,7 @@ def classify(feedback_text: str, similar_examples: list[dict]) -> dict:
             )
         )
         result = extract_json(response.text)
-    except Exception as e:
-        print(f"  [!] Classification failed/JSON parse error: {e}. Retrying once with strict instructions...")
-        
+    except (ValueError, AttributeError):
         # Sleep 4 seconds BEFORE retry call
         time.sleep(4)
         
@@ -100,15 +100,9 @@ def classify(feedback_text: str, similar_examples: list[dict]) -> dict:
                 )
             )
             result = extract_json(response.text)
-        except Exception as retry_e:
-            print(f"  [!] Strict retry also failed: {retry_e}. Using fallback.")
-            return fallback
-            
-    # Guarantee keys exist
-    for key, val in fallback.items():
-        if key not in result:
-            result[key] = val
-            
+        except (ValueError, AttributeError) as exc:
+            raise ValueError("Classification failed validation twice. Review manually.") from exc
+
     return result
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 """
-run_eval.py - Runs the eval set against the RAG pipeline, prints accuracy + cost.
+run_eval.py - Runs the eval set against the RAG pipeline, reports literal keyword and theme coverage.
 """
 import os
 import sys
@@ -18,7 +18,10 @@ def evaluate_answer(answer: str, expected_themes: list, must_mention: list) -> d
     """
     Scores the answer based on keyword and theme coverage.
     """
-    answer_lower = answer.lower()
+    answer_lower = answer.strip().lower().replace("’", "'")
+    if not answer_lower or answer_lower.startswith("error:"):
+        return {"score": 0.0, "must_mention_coverage": 0.0, "themes_coverage": 0.0,
+                "punted": False, "failed": True}
     
     # Check if the model punted
     if "i don't know" in answer_lower or "no relevant documents" in answer_lower:
@@ -62,6 +65,7 @@ def main():
     results = []
     total_score = 0.0
     punted_count = 0
+    failed_count = 0
     total_time = 0.0
     
     for i, item in enumerate(eval_data, 1):
@@ -89,7 +93,7 @@ def main():
                     time.sleep(60)
                 else:
                     print(f"  [ERROR] Final failure after {attempt+1} attempts: {e}")
-                    answer = "Error: Rate limit exhausted"
+                    answer = "Error: Request failed"
                     rag_result = {"sources": []}
                     elapsed = 0.0
                     break
@@ -98,6 +102,8 @@ def main():
         
         score = eval_metrics["score"]
         total_score += score
+        if eval_metrics.get("failed"):
+            failed_count += 1
         if eval_metrics["punted"]:
             punted_count += 1
             
@@ -108,6 +114,7 @@ def main():
             "id": item["id"],
             "question": question,
             "answer": answer,
+            "source_ids": [s.get("id") for s in rag_result.get("sources", [])],
             "sources_count": len(rag_result.get("sources", [])),
             "expected_themes": item["expected_themes"],
             "must_mention": item["must_mention"],
@@ -122,22 +129,24 @@ def main():
             
     # Calculate summary
     avg_score = total_score / len(eval_data)
+    answered = len(eval_data) - punted_count - failed_count
     
     summary = {
         "total_questions": len(eval_data),
         "average_score": avg_score,
         "punted_count": punted_count,
-        "answer_rate": (len(eval_data) - punted_count) / len(eval_data),
+        "answer_rate": answered / len(eval_data),
+        "failed_count": failed_count,
         "total_time_seconds": total_time,
-        "cost": "Free (Gemini Free Tier)"
+        "cost": "Not measured"
     }
     
     print("="*40)
     print("EVALUATION SUMMARY")
     print("="*40)
     print(f"Total Questions: {summary['total_questions']}")
-    print(f"Average Score:   {summary['average_score']:.2f} (0.0 to 1.0)")
-    print(f"Answer Rate:     {summary['answer_rate']*100:.1f}% ({len(eval_data) - punted_count} answered, {punted_count} punted)")
+    print(f"Mean coverage:   {summary['average_score']:.2f} (0.0 to 1.0)")
+    print(f"Answer Rate:     {summary['answer_rate']*100:.1f}% ({answered} answered, {punted_count} abstained, {failed_count} failed)")
     print(f"Total Time:      {summary['total_time_seconds']:.2f}s")
     print(f"Cost:            {summary['cost']}")
     print("="*40)

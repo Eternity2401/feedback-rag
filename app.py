@@ -22,17 +22,20 @@ st.set_page_config(
 load_dotenv()
 
 # Bridge Streamlit Cloud secrets to environment variables for local/cloud compatibility
-if hasattr(st, 'secrets') and 'GOOGLE_API_KEY' in st.secrets:
-    os.environ['GOOGLE_API_KEY'] = st.secrets['GOOGLE_API_KEY']
+try:
+    if 'GOOGLE_API_KEY' in st.secrets:
+        os.environ['GOOGLE_API_KEY'] = st.secrets['GOOGLE_API_KEY']
+except FileNotFoundError:
+    pass  # Saved examples and routing metrics also work without credentials.
 
 # --- Sidebar Configuration ---
 st.sidebar.title("🛒 Project Info")
 st.sidebar.info(
     """
     - **Dataset**: 850 Amazon Fine Food Reviews
-    - **Embeddings**: `gemini-embedding-001`
-    - **Generation**: `Gemma-3-27B-IT`
-    - **Protocol**: `Model Context Protocol (v2)`
+    - **Embeddings**: `gemini-embedding-2`
+    - **Generation**: `gemma-4-31b-it`
+    - **Protocol**: `Model Context Protocol`
     - **Deployment**: Streamlit Cloud + Render Free
     """
 )
@@ -62,7 +65,7 @@ st.sidebar.divider()
 st.sidebar.markdown("[View on GitHub](https://github.com/Eternity2401/feedback-rag)")
 
 # --- Main Area ---
-st.title("🛒 Amazon Reviews RAG & Autonomous Agent")
+st.title("🛒 Customer feedback search and triage")
 
 # Create three tabs
 tab1, tab2, tab3 = st.tabs(["🛒 Ask Reviews", "🤖 Triage Agent", "🔌 MCP Server & Protocol"])
@@ -70,9 +73,27 @@ tab1, tab2, tab3 = st.tabs(["🛒 Ask Reviews", "🤖 Triage Agent", "🔌 MCP S
 # --- Tab 1: Ask Reviews (Existing RAG Q&A - 100% Intact) ---
 with tab1:
     st.header("🛒 Amazon Reviews Q&A")
-    st.markdown("Ask anything about the product reviews in our database. The AI will answer based ONLY on retrieved reviews.")
-    
-    st.divider()
+    st.caption("Ask about the reviews or explore a saved evaluation without calling the model.")
+    saved_path = Path("evals/results.json")
+    if saved_path.is_file():
+        with st.expander("Explore saved answers and evaluation results"):
+            saved = json.loads(saved_path.read_text(encoding="utf-8"))
+            summary = saved["summary"]
+            total = summary["total_questions"]
+            left, middle, right = st.columns(3)
+            left.metric("Answered", f"{round(summary['answer_rate'] * total)} / {total}")
+            middle.metric("Abstained", summary["punted_count"])
+            right.metric("Keyword and theme coverage", f"{summary['average_score']:.2%}")
+            st.caption("Saved run. Coverage measures literal matches. A human must check factual accuracy.")
+            if summary.get("failed_count"):
+                st.warning(f"Requests that failed: {summary['failed_count']}")
+            rows = saved["results"]
+            index = st.selectbox("Saved question", range(len(rows)), format_func=lambda i: rows[i]["question"])
+            example = rows[index]
+            st.write(example["answer"])
+            st.caption(f"Retrieved reviews: {example['sources_count']} · Coverage: {example['metrics']['score']:.2%}")
+            st.write("Expected keywords", ", ".join(example["must_mention"]))
+            st.write("Expected themes", ", ".join(example["expected_themes"]))
 
     # Input area
     query = st.text_input(
@@ -81,10 +102,11 @@ with tab1:
         placeholder="e.g., Are the chips usually crushed upon arrival?"
     )
 
+    top_k = st.slider("Reviews to retrieve", 1, 10, 5)
     ask_button = st.button("Ask AI", key="tab1_ask_btn")
 
-    if ask_button or (query and query != st.session_state.user_query):
-        if not query:
+    if ask_button:
+        if not query.strip():
             st.warning("Please enter a question first.")
         else:
             # Update session state
@@ -92,7 +114,7 @@ with tab1:
             
             with st.spinner("Analyzing reviews and generating answer..."):
                 try:
-                    result = ask(query)
+                    result = ask(query, top_k=top_k)
                     
                     # Display Answer
                     st.subheader("Answer")
@@ -101,12 +123,12 @@ with tab1:
                     st.divider()
                     
                     # Display Sources
-                    with st.expander("View 5 Source Reviews"):
+                    with st.expander(f"Source reviews ({len(result['sources'])})"):
                         for i, source in enumerate(result['sources'], 1):
                             meta = source['metadata']
                             st.markdown(f"**[{i}] {meta.get('Summary', 'No Summary')}**")
                             st.markdown(f"*Rating: {meta.get('Score', 'N/A')}/5*")
-                            st.text_area(f"Full text for Review {i}", value=meta.get('Text', ''), height=100, disabled=True, key=f"review_{i}")
+                            st.text_area(f"Full text for Review {i}", value=meta.get('Text', ''), height=100, disabled=True, key=f"review_{i}_{source['id']}")
                             st.divider()
                             
                 except Exception as e:
@@ -114,7 +136,7 @@ with tab1:
                     if any(kw in err_msg for kw in ["429", "resource_exhausted", "quota"]):
                         st.error("Rate limit hit (Google Gemini Free Tier). Please wait 60 seconds and try again.")
                     else:
-                        st.error(f"An unexpected error occurred: {e}")
+                        st.error("Live search is unavailable. Explore the saved examples above.")
 
 # --- Tab 2: Triage Agent (Existing Agent - 100% Intact) ---
 with tab2:
@@ -127,7 +149,7 @@ with tab2:
     feedback_text = st.text_area(
         "Customer feedback",
         placeholder="e.g., App crashes every time I open it on Android 14. Lost all my data after the latest update. This is unacceptable for a paid app.",
-        key="tab2_feedback_input"
+        key="tab2_feedback_input", max_chars=4000
     )
     
     triage_button = st.button("Triage this feedback", key="tab2_triage_btn")
@@ -198,8 +220,7 @@ with tab2:
                             st.divider()
                             
                 except Exception as e:
-                    st.error("Triage failed. This is usually a free-tier rate limit. Please wait 60 seconds and try again.")
-                    print(f"[ERROR] Triage failed: {e}")
+                    st.error("Could not validate a ticket. Review the feedback manually before assigning a queue.")
 
     # 2. SECTION: Last Batch Run Results
     st.divider()
@@ -248,7 +269,7 @@ with tab2:
             cols_to_show = ["id", "text", "sentiment", "category", "urgency", "destination", "queue", "priority_score"]
             cols_to_show = [c for c in cols_to_show if c in display_df.columns]
             
-            st.dataframe(display_df[cols_to_show], use_container_width=True, hide_index=True)
+            st.dataframe(display_df[cols_to_show], width="stretch", hide_index=True)
             
             # Expander for full reasoning
             with st.expander("Full reasoning per feedback"):
@@ -268,7 +289,7 @@ with tab3:
     st.header("🔌 Model Context Protocol (MCP) Integration")
     st.markdown(
         "Standardized interoperability layer exposing **Feedback RAG** and **Autonomous Triage** "
-        "capabilities to external AI clients (Claude Desktop, Cursor IDE, Windsurf, LangChain, Multi-Agent Swarms) via MCP v2."
+        "capabilities to external AI clients (Claude Desktop, Cursor IDE, Windsurf, LangChain, Multi-Agent Swarms) via MCP."
     )
     
     st.divider()
@@ -279,7 +300,7 @@ with tab3:
     health_url = f"https://{render_host}/healthz"
 
     col_stat1, col_stat2, col_stat3 = st.columns(3)
-    col_stat1.metric("MCP Protocol", "v2 (Official SDK)")
+    col_stat1.metric("MCP server", "Python SDK")
     col_stat2.metric("Transports", "Streamable HTTP + stdio")
     col_stat3.metric("Capabilities", "4 Tools | 2 Res | 1 Prompt")
 
@@ -290,37 +311,6 @@ with tab3:
 
     st.divider()
 
-    # Section B: Architecture Flowchart
-    st.subheader("🏛️ Architecture Overview")
-    st.markdown(
-        """
-        ```text
-                         EXTERNAL CLIENT LAYER
-             (Claude Desktop / Cursor IDE / Remote AI Agents)
-                                  │
-                                  │ JSON-RPC (Streamable HTTP / stdio)
-                                  ▼
-                    ┌───────────────────────────┐
-                    │    FEEDBACK-RAG MCP       │
-                    │   SERVER (FastMCP v2)     │
-                    │  - Rate Limiter & Cache   │
-                    │  - Health Check /healthz  │
-                    └─────────────┬─────────────┘
-                                  │
-                    ┌─────────────┴─────────────┐
-                    ▼                           ▼
-          ┌───────────────────┐       ┌───────────────────┐
-          │   CORE RAG ENGINE │       │   TRIAGE AGENT    │
-          │  - ChromaDB (850) │       │  - Gemma-3-27B    │
-          │  - Gemini Embed   │       │  - Deterministic  │
-          └───────────────────┘       └───────────────────┘
-        ```
-        """
-    )
-
-    st.divider()
-
-    # Section C: Exposed Tools & Resources Catalog
     st.subheader("🧰 Exposed MCP Tools & Resources")
     
     col_cat1, col_cat2 = st.columns(2)
@@ -349,7 +339,7 @@ with tab3:
 
     # Section D: Interactive MCP Protocol Tool Tester
     st.subheader("🧪 Interactive MCP Protocol Tool Tester")
-    st.markdown("Execute MCP tools through the standardized MCP server layer to inspect real JSON-RPC response payloads.")
+    st.markdown("Try a tool locally in the Streamlit process. The batch metrics tool needs no model call.")
 
     tool_choice = st.selectbox(
         "Select MCP Tool to Execute:",
@@ -404,12 +394,15 @@ with tab3:
 
                 elapsed = time.time() - start_t
 
-                st.success(f"✅ Tool Call Completed in {elapsed:.2f}s | Status: Success")
-                st.markdown("**MCP Request / Response Payload (JSON-RPC Wire Format):**")
+                if tool_res.get("success"):
+                    st.success(f"Tool completed in {elapsed:.2f}s")
+                else:
+                    st.error(tool_res.get("error") or "Tool failed.")
+                st.markdown("**Tool result**")
                 st.json(tool_res)
 
             except Exception as e:
-                st.error(f"MCP Tool execution failed: {e}")
+                st.error("Tool execution failed. Check the server configuration.")
 
     st.divider()
 
@@ -445,4 +438,4 @@ with tab3:
         st.code(json.dumps(cursor_cfg, indent=2), language="json")
 
 st.divider()
-st.caption("Powered by Google Gemini Free Tier & Model Context Protocol (v2). Built with Streamlit.")
+st.caption("Powered by Google Gemini Free Tier & Model Context Protocol. Built with Streamlit.")
